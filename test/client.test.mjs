@@ -69,10 +69,29 @@ async function setup(options = {}) {
   const document = createDocument();
   const menu = createOfficialMenu(document, options.menu);
   const bundle = loadBundle(BUNDLE, document, { reducedMotion: options.reducedMotion === true });
-  const host = createFakeHost(options.host ?? {});
+  const hostOptions = Object.assign({}, options.host ?? {});
+  // Большинство проверок геометрии/цвета/жестов стартуют с явно выбранного High.
+  // Сценарии без явного выбора (Default) задают effort: undefined сами.
+  if (!Object.prototype.hasOwnProperty.call(hostOptions, "effort") &&
+      !Object.prototype.hasOwnProperty.call(hostOptions, "model")) {
+    hostOptions.effort = "high";
+  }
+  const host = createFakeHost(hostOptions);
   bundle.plugin.apply(host.ctx);
   const entry = host.registered[0];
   if (!entry) throw new Error("插件没有注册任何插槽条目");
+  const initial = host.store.getSnapshot();
+  const initialCurrent = initial && initial.current;
+  const sessionId = options.props && Object.prototype.hasOwnProperty.call(options.props, "sessionId")
+    ? options.props.sessionId : "session-abcdef";
+  if (initialCurrent && typeof sessionId === "string" && typeof hostOptions.effort === "string" &&
+      typeof initialCurrent.provider === "string" && typeof initialCurrent.model === "string") {
+    bundle.plugin.__internals.rememberSessionModelEffort(
+      sessionId,
+      initialCurrent.provider + "\u0000" + initialCurrent.model,
+      hostOptions.effort,
+    );
+  }
   bundle.react.mount(entry.Component, Object.assign({ sessionId: "session-abcdef" }, options.props ?? {}), menu.composer);
   await settle();
   return {
@@ -265,7 +284,8 @@ async function enableWheel(c, prefs = {wheelTrack:true}) {
   eq(c.host.selects.length, 0, "按下拖动取代尚未发出的滚轮目标");
   t.fire("onPointerUp", {pointerId:1});
   await settle();
-  eq(c.host.selects.at(-1)?.reasoningEffort, "off", "拖动仍以松手时预览档位为准");
+  ok(c.host.selects.at(-1) && !Object.prototype.hasOwnProperty.call(c.host.selects.at(-1), "reasoningEffort"),
+    "拖动到最左端选择 Default：松手写回不带 reasoningEffort");
   c.react.unmount();
 }
 {
@@ -307,7 +327,9 @@ async function enableWheel(c, prefs = {wheelTrack:true}) {
   c.host.store.set(snapshotFor({...DEFAULT_MODEL, id:"another-model"}, "high"));
   await settle();
   await wait(160);
-  eq(c.host.selects.length, 0, "滚轮请求不跨模型提交");
+  eq(c.host.selects.length, 1, "滚轮请求不跨模型提交；у новой модели выполняется только сброс к Default");
+  ok(!Object.prototype.hasOwnProperty.call(c.host.selects[0], "reasoningEffort"),
+    "сброс новой модели к Default не несёт reasoningEffort");
   c.react.unmount();
 }
 
@@ -350,14 +372,14 @@ section("2. 只动那一行：加高、折行、不碰官方原有内容");
   const track_ = react.find("track");
   eq(track_.getAttribute("role"), "slider", "[2] 滑条有 role=slider");
   eq(track_.getAttribute("aria-valuemin"), "0", "[2] aria-valuemin");
-  eq(track_.getAttribute("aria-valuemax"), "3", "[2] aria-valuemax = 档位数-1");
-  eq(track_.getAttribute("aria-valuenow"), "2", "[2] aria-valuenow = 当前档位下标（high = 2）");
+  eq(track_.getAttribute("aria-valuemax"), "4", "[2] aria-valuemax = 档位数-1");
+  eq(track_.getAttribute("aria-valuenow"), "3", "[2] aria-valuenow = 当前档位下标（high = 3 из 5）");
   eq(track_.getAttribute("aria-valuetext"), "High", "[2] aria-valuetext = 官方档位名");
-  eq(react.findAll("tick").length, 4, "[2] 刻度数 = 档位数");
-  eq(react.find("visuals").style["--ces-fill-edge"], internals.knobOffsetOf(2 / 3), "[2] 填充裁切到旋钮圆心（两端各内缩一个半径）");
-  eq(react.find("knob-motion").style.transform, knobTransform(2 / 3), "[2] 旋钮圆心与填充终点重合");
+  eq(react.findAll("tick").length, 5, "[2] 刻度数 = 档位数");
+  eq(react.find("visuals").style["--ces-fill-edge"], internals.knobOffsetOf(3 / 4), "[2] 填充裁切到旋钮圆心（两端各内缩一个半径）");
+  eq(react.find("knob-motion").style.transform, knobTransform(3 / 4), "[2] 旋钮圆心与填充终点重合");
   eq(react.findAll("tick")[0].style.left, internals.knobOffsetOf(0), "[2] 刻度也走同一套内缩几何（首刻度不顶出左端）");
-  eq(react.findAll("tick")[3].style.left, internals.knobOffsetOf(1), "[2] 末刻度不顶出右端");
+  eq(react.findAll("tick")[4].style.left, internals.knobOffsetOf(1), "[2] 末刻度不顶出右端");
   ok(react.find("anchor").getAttribute("hidden") !== null, "[2] 锚点自身不可见（输入框工具行不出现任何东西）");
 }
 
@@ -383,7 +405,9 @@ section("2b. 顶头适配：旋钮与滑条同高，且两端都不越界");
     await pressAndSettle(d, 0);
     releaseAndSettle(d);
     eq(d.react.find("knob-motion").style.transform, knobTransform(0), "[2b] 拖到最左 → 旋钮贴左端圆角内（圆心不越界）");
-    eq(d.host.selects[d.host.selects.length - 1].reasoningEffort, "off", "[2b] 最左端映射到第一档");
+    ok(d.host.selects[d.host.selects.length - 1] &&
+       !Object.prototype.hasOwnProperty.call(d.host.selects[d.host.selects.length - 1], "reasoningEffort"),
+      "[2b] 最左端映射到 Default (без reasoningEffort)");
   }
 
   // 右端同理
@@ -506,7 +530,7 @@ section("模型按钮从 Low 预览 High 时按最宽手动档位占位");
 {
   const c = await setup({ host: { effort: "low" }, menu: { effortLabel: "Low" } });
   const seat = c.menu.seatEffortEl;
-  const widths = DEFAULT_MODEL.reasoning.efforts.map(level => level.name).join("\n");
+  const widths = ["Default", ...DEFAULT_MODEL.reasoning.efforts.map(level => level.name)].join("\n");
   eq(seat.getAttribute("data-ces-seat-levels"), widths, "按下前已为所有档位预留宽度");
   eq(c.menu.effortValueEl.getAttribute("data-ces-seat-levels"), null, "不影响菜单内档位的布局");
   await pressAndSettle(c, 200);
@@ -524,7 +548,7 @@ section("模型按钮从 Low 预览 High 时按最宽手动档位占位");
 section("5. 拖动期间**零写回**（不触发整树重渲染），档位文字本地实时，松手才提交一次");
 {
   const { menu, react, host } = await setup();
-  track(react).fire("onPointerDown", { clientX: 60, pointerId: 1 }); // 60/300 = 20% → index 1 = low
+  track(react).fire("onPointerDown", { clientX: 150, pointerId: 1 }); // 150/300 = 50% → index 2 = low
   await wait(180);
   // ⚠️ 契约（2026-11-17 修订）：
   //   每次跨档 `directory.select()` 都会更新**全局 store** → **整个 DSH UI 重渲染**
@@ -592,7 +616,8 @@ section("7. 键盘可达 + 去重/限频/在途合并");
   eq(host.selects[host.selects.length - 1].reasoningEffort, "max", "[7] 右方向键上移一档并写回");
   track(react).fire("onKeyDown", { key: "Home" });
   await settle();
-  eq(host.selects[host.selects.length - 1].reasoningEffort, "off", "[7] Home 键回到最低档");
+  ok(!Object.prototype.hasOwnProperty.call(host.selects[host.selects.length - 1], "reasoningEffort"),
+    "[7] Home 键回到 Default (без reasoningEffort)");
 
   // 7a 落在当前档位：一次写回都不该有
   const a = await setup();
@@ -698,17 +723,18 @@ section("10. 位置驱动的色彩与粒子（蓝 → 紫 → 深紫，粒子越
   const ctx10 = await setup();
   const { react, internals, menu, host } = ctx10;
   const T = internals.ENERGY_START; // 1/3：第二档
-  const H = internals.ENERGY_END; // 2/3：high 档（4 档模型）
-  // 初始停在 high（pct = 2/3）：新模型下这里能量是 0.5、一半粒子、紫填充
+  const H = internals.ENERGY_END; // 2/3：фиксированная точка градиента
+  const HI = 3 / 4; // high в модели с пятью делениями (Default + 4 уровня)
+  // 初始停在 high（pct = 3/4）：энергия 0.625, 15 видимых частиц
   eq(react.find("root").getAttribute("data-energy"), "1", "[10] high 档：能量层已开启（0.5）");
-  near(Number(react.find("root").style["--ces-energy"]), 0.5, "[10] high 档能量强度 = 0.5", 1e-6);
-  eq(visibleStarCount(react), 11, "[10] high 档：一半粒子出现（22 × 0.5）");
+  near(Number(react.find("root").style["--ces-energy"]), 0.625, "[10] high 档能量强度 = 0.625", 1e-6);
+  eq(visibleStarCount(react), 15, "[10] high 档：15 видимых частиц");
   ok(internals.fillBackgroundFor(H).indexOf("linear-gradient(90deg, rgb(77,147,248), rgb(147,51,234))") === 0, "[10] high 档填充是**左蓝右紫**渐变");
-  eq(react.find("fill").style.backgroundImage, internals.fillBackgroundFor(2 / 3), "[10] high 档渲染出来的就是那个渐变");
+  eq(react.find("fill").style.backgroundImage, internals.fillBackgroundFor(HI), "[10] high 档渲染出来的就是那个渐变");
   eq(react.find("energy").parentNode, react.find("fill").parentNode, "[10] 能量和填充共用裁切层");
   // ── 动画统一：**所有出现粒子的档位**都用同一套星空（横穿 + 不消失 + 亮度即大小）
-  eq(visibleStarCount(react), 11, "[10] high 档也用星空轨道（不再有「低于 MAX 另一套」）");
-  eq(visibleStarCount(react), 11, "[10] high 档：一半星星出现（22 × 0.5）");
+  eq(visibleStarCount(react), 15, "[10] high 档也用星空轨道（不再有「低于 MAX 另一套」）");
+  eq(visibleStarCount(react), 15, "[10] high 档：15 видимых звёзд");
   ok(internals.CSS.indexOf(".ces-particle") < 0 && internals.CSS.indexOf("@keyframes ces-drift") < 0, "[10] 旧的短掠过那套 CSS 已经彻底移除（只剩星空）");
   ok(internals.CSS.indexOf("@keyframes ces-star-sweep") > 0 && internals.CSS.indexOf("--ces-dy") < 0, "[10] 只剩星空关键帧，且没有任何上下位移");
   ok(internals.CSS.indexOf("--ces-streak") < 0 && SOURCE.indexOf("streakWidthFor") < 0, "[10] 星痕那套（横向拉伸）已经回退");
@@ -721,11 +747,11 @@ section("10. 位置驱动的色彩与粒子（蓝 → 紫 → 深紫，粒子越
   ok(internals.PARTICLES.every((p) => p.dy === undefined && p.dx === undefined), "[10] 粒子模型里没有上下/短掠过位移字段了");
 
   // ── 星星不能被星云的渐入压暗（high 档星云 0.5 → 星星仍要看得见）
-  near(Number(react.find("energy").style.opacity ?? internals.energyFor(H)), 0.5, "[10] high 档星云层透明度 = 0.5（前置）", 1e-6);
+  near(Number(react.find("energy").style.opacity ?? internals.energyFor(HI)), 0.625, "[10] high 档星云层透明度 = 0.625（前置）", 1e-6);
   eq(react.find("stars").parentNode, react.find("visuals"), "[10] 星星固定行程，随填充统一裁切");
   const starLayerOpacity = Number(react.find("stars").style.opacity);
-  ok(starLayerOpacity >= 0.75, `[10] high 档星星层不透明度 = ${starLayerOpacity}（≥0.75，不再被星云的 0.5 压暗）`);
-  ok(starLayerOpacity > internals.energyFor(H), "[10] 星星层比星云层更实（星云负责渐入，星星负责看得见）");
+  ok(starLayerOpacity >= 0.75, `[10] high 档星星层不透明度 = ${starLayerOpacity}（≥0.75，不再被星云压暗）`);
+  ok(starLayerOpacity > internals.energyFor(HI), "[10] 星星层比星云层更实（星云负责渐入，星星负责看得见）");
   near(internals.starLayerOpacityFor(1), 1, "[10] MAX 档星星层 = 1（和之前一致，不动已经满意的观感）", 1e-6);
   near(internals.starLayerOpacityFor(1 / 3), 0.6, "[10] 能量起点处星星层 = 0.6", 1e-6);
 
@@ -852,14 +878,14 @@ section("10. 位置驱动的色彩与粒子（蓝 → 紫 → 深紫，粒子越
   ok(new Set(delays.map((d) => d.toFixed(2))).size > 10, "[10] 相位铺开（均匀分布在轨道上）");
 
   // ── 拖回 high：同一套星空动画，但**慢一倍**（速度变化保留）
-  track(react).fire("onPointerMove", { clientX: internals.KNOB_RADIUS + H * (300 - 2 * internals.KNOB_RADIUS), pointerId: 1, buttons: 1 });
+  track(react).fire("onPointerMove", { clientX: internals.KNOB_RADIUS + HI * (300 - 2 * internals.KNOB_RADIUS), pointerId: 1, buttons: 1 });
   await runFrames(ctx10);
-  near(Number(react.find("root").style["--ces-energy"]), 0.5, "[10] 拖到 high：--ces-energy = 0.5");
-  eq(visibleStarCount(react), 11, "[10] 拖到 high：11 颗星星");
-  eq(visibleStarCount(react), 11, "[10] 拖到 high：仍然是星空轨道（动画已统一）");
+  near(Number(react.find("root").style["--ces-energy"]), 0.625, "[10] 拖到 high：--ces-energy = 0.625");
+  eq(visibleStarCount(react), 15, "[10] 拖到 high：15 звёзд");
+  eq(visibleStarCount(react), 15, "[10] 拖到 high：仍然是星空轨道（动画已统一）");
   ok(react.findAll("particle")[0].style["--ces-dx"] === undefined, "[10] 拖到 high：不再有短掠过那套 --ces-dx");
   const durHighAgain = parseFloat(react.findAll("star")[0].style.animationDuration);
-  near(durHighAgain, internals.starDurationFor(0, internals.speedFor(H)), "[10] 拖到 high：时长按 high 的位置速率算", 1e-3);
+  near(durHighAgain, internals.starDurationFor(0, internals.speedFor(HI)), "[10] 拖到 high：时长按 high 的位置速率算", 1e-3);
   // 相位不跟"当前显示几颗"走 → 拖动改变密度时不会被整体重排
   const phaseRatioMax = Number(String(wrapperMax.style.animationDelay).replace("s", "")) / parseFloat(wrapperMax.style.animationDuration);
   const phaseRatioHigh = Number(String(react.findAll("star")[0].style.animationDelay).replace("s", "")) / durHighAgain;
@@ -889,7 +915,7 @@ section("10b. 系统「减少动态效果」下是放缓，不是冻住");
   const reduced = await setup({ reducedMotion: true });
   eq(reduced.react.find("root").getAttribute("data-motion"), "full", "[10b] 默认「完整动画」→ 即便系统要求减少动态也标记 full");
   ok(String(reduced.react.find("track").getAttribute("title")).indexOf("减少动态效果") < 0, "[10b] 默认下 title 不加「已放缓」提示");
-  eq(visibleStarCount(reduced.react), 11, "[10b] 星空照常存在");
+  eq(visibleStarCount(reduced.react), 15, "[10b] 星空照常存在");
   const normalDur = parseFloat(star.style.animationDuration);
   const reducedDur = parseFloat(reduced.react.findAll("star")[0].style.animationDuration);
   near(reducedDur / normalDur, 1, "[10b] 默认「完整动画」→ 星星周期与正常模式一致（不放缓）", 0.01);
@@ -954,7 +980,7 @@ section("14. 官方数值文字（Max / High）的颜色");
 {
   const ctx14 = await setup();
   const { react, internals, menu } = ctx14;
-  const H = internals.ENERGY_END;
+  const H = 3 / 4;
   // 只改颜色，一个字的文字都不碰
   eq(menu.effortValueEl.textContent, "High", "[14] 文字内容没被动过");
   eq(menu.effortValueEl.style.color, internals.valueColorFor(H), "[14] high 档：官方数值文字按位置着色");
@@ -1017,7 +1043,7 @@ section("14. 官方数值文字（Max / High）的颜色");
 
 section("15. 收起态模型席按钮上的档位（点开之前就看得见）");
 {
-  const H = 2 / 3;
+  const H = 3 / 4;
   // 关键场景：菜单**没打开**（aria-expanded=false）—— 滑条此时不注入，但席上的档位文字照样着色
   const closed = await setup({ menu: { open: false } });
   eq(closed.menu.seatEffortEl.textContent, "High", "[15] 席按钮上的档位文字没被动过");
@@ -1667,7 +1693,7 @@ section("21. 官方菜单改档后，引擎必须跟随（防瞬移）");
 
     s.officialSelectTo("low");
     await settle();
-    near(s.readPct(), 1 / 3, "[21] 官方选 low 后显示位置跟到 low", 1e-3);
+    near(s.readPct(), .5, "[21] 官方选 low 后显示位置跟到 low", 1e-3);
 
     const r = await tapFirstFrame(s, 1.0);
     ok(Math.abs(r.after - r.before) < 0.05,
@@ -1686,7 +1712,7 @@ section("21. 官方菜单改档后，引擎必须跟随（防瞬移）");
     await settle();
     s.officialSelectTo("low");
     await settle();
-    const r = await tapFirstFrame(s, 1 / 3);
+    const r = await tapFirstFrame(s, .5);
     ok(Math.abs(r.after - r.before) < 0.02,
       `[21] 点"显示中的位置"完全不动（第 0 帧跳变 ${((r.after - r.before) * 100).toFixed(2)}%）`);
   }
@@ -1780,7 +1806,7 @@ for (const mode of ["fast", "smooth", "quick", "full"]) {
   await runFrames(c, 2);
   ok(position() < start, mode + " 前两帧已响应按下");
   await runFrames(c, 90);
-  near(position(), continuous ? .42 : 1 / 3, mode + " 按住时目标位置", 0.001);
+  near(position(), continuous ? .42 : .5, mode + " 按住时目标位置", 0.001);
   eq(c.host.selects.length, 0, mode + " 拖动期间只预览");
   pointer.fire("onPointerUp", { pointerId: 1 });
   await settle();
@@ -1788,10 +1814,10 @@ for (const mode of ["fast", "smooth", "quick", "full"]) {
   if (continuous) {
     near(position(), .42, mode + " 提交确认不瞬移", .001);
     await runFrames(c, 4, 16);
-    ok(position() > 1 / 3 + .005 && position() < .42, mode + " 64 毫秒后仍可见回档过渡");
+    ok(position() > .42 + .005 && position() < .5, mode + " 64 毫秒后仍可见回档过渡");
   }
   await runFrames(c, 90);
-  near(position(), 1 / 3, mode + " 精确回到档位", .0001);
+  near(position(), .5, mode + " 精确回到档位", .0001);
   eq(c.host.selects.length, 1, mode + " 动画期间不会重复写入");
   if (continuous) {
     await pressAndSettle(c, 14 + 272 * .42);
@@ -1941,11 +1967,11 @@ section("51. 快速动画（Codex 手感）：不跟手 + 一档一格 + 约 67m
 
     track(c.react).fire("onPointerDown", { clientX: 60, pointerId: 1 }); // 20% → 最近档 index 1
     await pump(c, 24);
-    near(pctOf(c), 1 / 3, "[51] 按下后停在档位格（1/3），而不是指针的 20%（不跟手）", 2e-2);
+    near(pctOf(c), 1 / 4, "[51] 按下后停在档位格（1/4），而不是指针的 20%（不跟手）", 2e-2);
 
     track(c.react).fire("onPointerMove", { clientX: 75, buttons: 1 });  // 25%，档内
     await pump(c, 12);
-    near(pctOf(c), 1 / 3, "[51] 档内小幅移动 → 旋钮不动（一格一格）", 2e-2);
+    near(pctOf(c), 1 / 4, "[51] 档内小幅移动 → 旋钮不动（一格一格）", 2e-2);
 
     track(c.react).fire("onPointerMove", { clientX: 200, buttons: 1 }); // 66.7% → 越过判定线
     let frames = 0;
@@ -1953,10 +1979,10 @@ section("51. 快速动画（Codex 手感）：不跟手 + 一档一格 + 约 67m
       c.flushFrames(1, 16);
       for (let k = 0; k < 6; k += 1) await Promise.resolve();
       frames += 1;
-      if (Math.abs(pctOf(c) - 2 / 3) < 1e-3) break;
+      if (Math.abs(pctOf(c) - 3 / 4) < 1e-3) break;
     }
-    ok(frames <= 10, `[51] 切档后 ${frames} 帧内吸附到 2/3（≈${Math.round(frames * 16.7)}ms）`);
-    near(pctOf(c), 2 / 3, "[51] 落在档位格上（2/3）", 2e-2);
+    ok(frames <= 10, `[51] 切档后 ${frames} 帧内吸附到 3/4（≈${Math.round(frames * 16.7)}ms）`);
+    near(pctOf(c), 3 / 4, "[51] 落在档位格上（3/4）", 2e-2);
     track(c.react).fire("onPointerUp", {});
     await pump(c, 8);
   }
@@ -2063,113 +2089,125 @@ for (const mode of ["full", "quick", "fast", "smooth"]) {
   c.react.unmount();
 }
 
-section("54. 换模型时取消旧操作");
+section("54. Смена модели отменяет старое действие");
 {
-  let finish;
-  const c = await setup({ host: { select: () => new Promise(resolve => { finish = resolve; }) } });
+  const pending = [];
+  const c = await setup({ host: { select: () => new Promise(resolve => { pending.push(resolve); }) } });
   track(c.react).fire("onKeyDown", { key: "Home" });
   track(c.react).fire("onKeyDown", { key: "End" });
   await settle();
+  eq(c.host.selects.length, 1, "[54] старое действие уже в полёте");
+
   c.host.store.set(snapshotFor({ ...DEFAULT_MODEL, id: "other-model" }, "low"));
+  await settle(12);
+  eq(c.menu.effortValueEl.textContent, "Default", "[54] новая модель впервые показывается как Default");
+  eq(c.host.selects.length, 2, "[54] для новой модели сразу отправляется очистка Default");
+  ok(c.host.selects.every((x) => !Object.prototype.hasOwnProperty.call(x, "reasoningEffort")),
+    "[54] ни один запрос смены модели не несёт старое reasoningEffort");
+
+  pending[0]({ ok: false, error: "旧模型失败" });
   await settle();
-  finish({ ok: false, error: "旧模型失败" });
-  await settle();
-  eq(c.host.selects.length, 1, "[54] 排队的旧档位不写入新模型");
-  eq(c.react.find("track").getAttribute("aria-valuetext"), "Low", "[54] 新模型展示自己的真实档位");
-  ok(c.react.find("error") === null, "[54] 旧请求失败不覆盖新模型的界面");
+  ok(c.react.find("error") === null, "[54] ошибка старого запроса не влияет на новую модель");
+  eq(c.menu.effortValueEl.textContent, "Default", "[54] новая модель остаётся в Default");
   c.react.unmount();
 }
 
-section("35. 在同一会话切换模型时沿用已生效的手动档位");
+section("35. Память выбранных уровней по моделям в рамках сессии");
 {
   const other = (id, efforts, defaultEffort = "low") => ({
     id, name: id, reasoning: { efforts, defaultEffort },
   });
   const manual = DEFAULT_MODEL.reasoning.efforts.slice(1);
   const target = other("glm", manual);
-  const switched = snapshotFor(target, "low");
-  switched.current.provider = switched.groups[0].id = "pi-ai";
+  function switchTo(c, model, effort, provider = "pi-ai") {
+    const snap = snapshotFor(model, effort);
+    snap.current.provider = snap.groups[0].id = provider;
+    c.host.store.set(snap);
+  }
   const c = await setup();
-  eq(c.host.selects.length, 0, "[35] 首次打开不主动写入");
-  await pressAndSettle(c, 299);
-  c.host.store.set({ ...switched, pending: switched.current, status: "selecting" });
-  await settle();
-  eq(c.host.selects.length, 0, "[35] 等待官方切换完成");
-  eq(c.menu.effortValueEl.textContent, "High", "[35] 切换时展示原来的已生效档位，忽略拖动草稿");
-  c.host.store.set(switched);
-  await settle();
-  eq(JSON.stringify(c.host.selects), JSON.stringify([{ provider: "pi-ai", model: "glm", reasoningEffort: "high" }]), "[35] 官方显式重置为默认档时按 ID 沿用一次");
-  c.host.store.set({ ...c.host.store.getSnapshot() });
-  await settle();
-  eq(c.host.selects.length, 1, "[35] 目录重发不重复提交");
-  c.host.store.set(snapshotFor(other("named", [{ id: "h", name: " H iGH " }, ...manual.slice(0, 1), manual[2]])));
-  await settle();
-  eq(c.host.selects.at(-1)?.reasoningEffort, "h", "[35] 名称匹配忽略空格与大小写，优先于比例");
-  c.host.store.set(snapshotFor(other("renamed", [{ id: "min", name: "Min" }, manual[0], manual[2]])));
-  await settle();
-  eq(c.host.selects.at(-1)?.reasoningEffort, "min", "[35] 名称不同按原位置匹配");
-  const before = c.host.selects.length;
+  eq(c.host.selects.length, 0, "[35] первая модель сессии не пишет выбор автоматически");
+
+  switchTo(c, target, "low");
+  await settle(12);
+  eq(c.menu.effortValueEl.textContent, "Default", "[35] впервые выбранная в сессии модель показывает Default");
+  eq(c.host.selects.length, 1, "[35] у новой модели очищается навязанный ей defaultEffort");
+  ok(c.host.selects[0] && !Object.prototype.hasOwnProperty.call(c.host.selects[0], "reasoningEffort"),
+    "[35] очистка новой модели не несёт reasoningEffort");
+
+  c.host.store.set(snapshotFor(DEFAULT_MODEL, undefined));
+  await settle(12);
+  eq(c.menu.effortValueEl.textContent, "High", "[35] возврат к модели с выбранным High восстанавливает High");
+  eq(c.host.selects.at(-1)?.reasoningEffort, "high", "[35] восстановление High пишет его в сессию");
+
+  switchTo(c, target, "low");
+  await settle(12);
+  eq(c.menu.effortValueEl.textContent, "Default", "[35] повторный вход в модель, где был Default, снова Default");
+  c.host.store.set({ ...c.host.store.getSnapshot(), current: { ...c.host.store.getSnapshot().current, reasoningEffort: "high" } });
+  await settle(12);
+  eq(c.menu.effortValueEl.textContent, "High", "[35] выбор High через официальное меню запоминается");
+
+  c.host.store.set(snapshotFor(DEFAULT_MODEL, undefined));
+  await settle(12);
+  switchTo(c, target, "low");
+  await settle(12);
+  eq(c.menu.effortValueEl.textContent, "High", "[35] возврат к ранее выбранной модели восстанавливает её High");
+  eq(c.host.selects.at(-1)?.reasoningEffort, "high", "[35] восстановленный High записывается");
+
+  await pressAndSettle(c, 0);
+  await releaseAndSettle(c);
+  eq(c.menu.effortValueEl.textContent, "Default", "[35] выбор Default запоминается");
+  c.host.store.set(snapshotFor(DEFAULT_MODEL, undefined));
+  await settle(12);
+  switchTo(c, target, "low");
+  await settle(12);
+  eq(c.menu.effortValueEl.textContent, "Default", "[35] ранее выбранный Default восстанавливается как Default");
+
   c.internals.writeSettings({ carryEffort: false });
-  await settle();
-  c.host.store.set(snapshotFor(target));
-  await settle();
-  eq(c.host.selects.length, before, "[35] 禁用后使用模型默认档");
+  await settle(12);
+  c.host.store.set(snapshotFor(DEFAULT_MODEL, undefined));
+  await settle(12);
+  eq(c.menu.effortValueEl.textContent, "Default", "[35] при выключенной памяти смена модели даёт Default");
   c.internals.writeSettings({ carryEffort: true });
-  await settle();
-  eq(c.host.selects.length, before, "[35] 打开设置不会补写旧选择");
+  await settle(12);
   c.react.unmount();
 
-  const a = await setup();
+  const s = await setup();
+  s.react.root.props.sessionId = "another-session";
+  s.host.store.set(snapshotFor(DEFAULT_MODEL, undefined));
+  await settle(12);
+  eq(s.menu.effortValueEl.textContent, "Default", "[35] новая сессия начинает модель с Default");
+  eq(s.host.selects.length, 0, "[35] для новой сессии при отсутствии явного уровня запись не нужна");
+  s.react.unmount();
+
   const auto = { id: "adaptive", name: "Auto" };
   const ratio = other("ratio", [auto, manual[0], { id: "mid", name: "Medium" }, manual[2]]);
+  const a = await setup();
   a.host.store.set({ ...snapshotFor(ratio), status: "loading", groups: [] });
   await settle();
-  eq(a.host.selects.length, 0, "[35] 新模型目录尚未就绪时等待");
+  eq(a.host.selects.length, 0, "[35] новая модель не пишется, пока каталог ещё не готов");
   a.host.store.set(snapshotFor(ratio));
-  await settle();
-  eq(a.host.selects[0]?.reasoningEffort, "mid", "[35] 4 档的第 3 档映射到 3 档的中档，排除 Auto");
+  await settle(12);
+  eq(a.menu.effortValueEl.textContent, "Default", "[35] модель с Auto впервые показывается как Default");
+  eq(a.host.selects.length, 0, "[35] при отсутствии явного уровня новая модель не требует записи");
   a.host.store.set(snapshotFor(other("automatic", [auto, ...manual], auto.id)));
-  await settle();
+  await settle(12);
+  eq(a.host.selects.length, 0, "[35] переход на новую Auto-модель не добавляет запись");
   a.host.store.set(snapshotFor(target));
-  await settle();
-  eq(a.host.selects.length, 1, "[35] 进入和离开 Auto 都不代选");
-  a.react.root.props.sessionId = "another-session";
-  a.host.store.set(snapshotFor(DEFAULT_MODEL));
-  await settle();
-  eq(a.host.selects.length, 1, "[35] 会话变化时从新会话读取档位");
+  await settle(12);
+  eq(a.menu.effortValueEl.textContent, "Default", "[35] у следующей новой модели снова Default");
   a.react.unmount();
 
-  const b = await setup({ host: { select: () => ({ ok: false, error: "拒绝写入" }) } });
-  b.host.store.set(snapshotFor(target));
-  await settle();
-  eq(b.host.selects.length, 1, "[35] 写回失败不会循环重试");
-  eq(b.menu.effortValueEl.textContent, "Low", "[35] 失败时回到宿主真实档位");
-  b.react.unmount();
-
-  const d = await setup({ host: { effort: "max" }, menu: { open: false } });
-  const otherProvider = snapshotFor(other(DEFAULT_MODEL.id, manual), "low");
-  otherProvider.current.provider = otherProvider.groups[0].id = "another-provider";
-  d.host.store.set(otherProvider);
-  await settle();
-  eq(d.host.selects[0]?.reasoningEffort, "max", "[35] 菜单收起且只更换服务商时也能沿用 Max");
-  d.host.store.set(snapshotFor(target, "high"));
-  await settle();
-  eq(d.host.selects.length, 1, "[35] 尊重新模型的非默认选择");
-  d.host.store.set(snapshotFor(DEFAULT_MODEL));
-  await settle();
-  eq(d.host.selects.length, 1, "[35] 新模型默认档已经匹配时零写入");
-  d.host.store.set(snapshotFor({ id: "plain", name: "Plain" }));
-  await settle();
-  d.host.store.set(snapshotFor(target));
-  await settle();
-  eq(d.host.selects.length, 1, "[35] 不越过没有推理档位的模型");
-  d.react.unmount();
-
   const locked = await setup({ props: { locked: true } });
-  locked.host.store.set(snapshotFor(target));
-  await settle();
-  eq(locked.host.selects.length, 0, "[35] 锁定时不代为写入");
+  switchTo(locked, target, "low");
+  await settle(12);
+  eq(locked.host.selects.length, 0, "[35] заблокированный контрол не пишет автоматический сброс");
   locked.react.unmount();
+
+  const b = await setup({ host: { select: () => ({ ok: false, error: "拒绝写入" }) } });
+  switchTo(b, target, "low");
+  await settle(12);
+  eq(b.host.selects.length, 1, "[35] ошибка записи не приводит к повторным попыткам");
+  b.react.unmount();
 }
 
 section("Off 显示策略、已选档位与切换模型");
@@ -2182,54 +2220,53 @@ section("Off 显示策略、已选档位与切换模型");
   for (const provider of ["deepseek-account", "deepseek-official"]) {
     const c = await setup();
     c.host.store.set(official(DEFAULT_MODEL, "high", provider));
-    await settle();
-    eq(c.react.findAll("tick").length, 3, provider + " 默认隐藏 Off");
-    eq(c.menu.seatEffortEl.getAttribute("data-ces-seat-levels"), "Low\nHigh\nMax", "隐藏的 Off 不占宽度");
-    eq(track(c.react).getAttribute("aria-valuenow"), "1", "High 在三档正中");
+    await settle(12);
+    eq(c.menu.effortValueEl.textContent, "Default", provider + " первая модель в сессии → Default");
+    eq(c.host.selects.length, 1, provider + " навязанный default high очищается");
+    eq(c.react.findAll("tick").length, 4, provider + " Default + Low/High/Max, Off скрыт");
+    eq(c.menu.seatEffortEl.getAttribute("data-ces-seat-levels"), "Default\nLow\nHigh\nMax", "скрытый Off не занимает ширину");
+    eq(track(c.react).getAttribute("aria-valuenow"), "0", "Default — первая позиция");
     c.internals.writeSettings({ showOff: true });
     await settle();
-    eq(c.react.findAll("tick").length, 4, "开启后显示目录提供的 Off");
-    eq(c.menu.seatEffortEl.getAttribute("data-ces-seat-levels"), "Off\nLow\nHigh\nMax", "可用档位改变后更新占位");
-    eq(track(c.react).getAttribute("aria-valuenow"), "2", "开启后 High 对齐新刻度");
-    eq(c.host.selects.length, 0, "开关本身不写入档位");
-    await pressAndSettle(c, 0);
+    eq(c.react.findAll("tick").length, 5, "после включения показывается Off");
+    eq(c.menu.seatEffortEl.getAttribute("data-ces-seat-levels"), "Default\nOff\nLow\nHigh\nMax", "Off появляется в списке ширины");
+    eq(track(c.react).getAttribute("aria-valuenow"), "0", "Default остаётся выбранным");
+    const selectsBefore = c.host.selects.length;
+    await pressAndSettle(c, 14 + 0.25 * (300 - 28));
     await releaseAndSettle(c);
-    eq(c.host.selects.at(-1)?.reasoningEffort, "off", "可选中 Off");
+    eq(c.host.selects.length, selectsBefore + 1, "выбор Off записывается один раз");
+    eq(c.host.selects.at(-1)?.reasoningEffort, "off", "Off доступен вторым пунктом");
     c.internals.writeSettings({ showOff: false });
     await settle();
-    eq(c.menu.effortValueEl.textContent, "Off", "关闭显示时保留已生效的 Off");
-    eq(c.host.selects.length, 1, "隐藏 Off 不代用户改档");
+    eq(c.menu.effortValueEl.textContent, "Off", "выбранный Off сохраняется при скрытии");
+    eq(c.react.findAll("tick").length, 5, "пока выбран Off, он остаётся в дорожке");
     track(c.react).fire("onKeyDown", { key: "ArrowRight" });
     await runFrames(c);
     await settle();
-    eq(c.react.findAll("tick").length, 3, "改到 Low 后自动隐藏 Off");
-    eq(c.menu.effortValueEl.textContent, "Low", "刻度变化后仍正确显示 Low");
+    eq(c.react.findAll("tick").length, 4, "после перехода на Low скрытый Off убирается");
+    eq(c.menu.effortValueEl.textContent, "Low", "после перехода отображается Low");
     track(c.react).fire("onKeyDown", { key: "Home" });
     await settle();
-    eq(c.host.selects.length, 2, "隐藏后 Home 不会选到 Off");
+    ok(!Object.prototype.hasOwnProperty.call(c.host.selects.at(-1), "reasoningEffort"),
+      "Home после Low выбирает Default без reasoningEffort");
+    eq(c.react.findAll("tick").length, 4, "Default + Low/High/Max");
     c.react.unmount();
   }
+
   const d = await setup();
-  d.host.store.set(official({ ...DEFAULT_MODEL, reasoning: { ...DEFAULT_MODEL.reasoning, defaultEffort: "off" } }, "high"));
-  await settle();
-  eq(d.react.findAll("tick").length, 4, "模型默认 Off 时遵循官方例外");
+  const offDefault = { ...DEFAULT_MODEL, reasoning: { ...DEFAULT_MODEL.reasoning, defaultEffort: "off" } };
+  d.host.store.set(official(offDefault, "high"));
+  await settle(12);
+  eq(d.menu.effortValueEl.textContent, "Default", "модель с defaultEffort off впервые показывает Default");
   d.internals.writeSettings({ showOff: true });
+  await settle();
+  eq(d.react.findAll("tick").length, 5, "Default + Off + Low/High/Max");
+  eq(track(d.react).getAttribute("aria-valuenow"), "0", "Default выбран");
   const pair = { ...DEFAULT_MODEL, id: "pair", reasoning: { defaultEffort: "high", efforts: DEFAULT_MODEL.reasoning.efforts.slice(2) } };
   d.host.store.set(official(pair));
-  await settle();
-  eq(d.react.findAll("tick").length, 2, "不为未提供 Off 的模型添加档位");
-  d.host.store.set(official({ ...DEFAULT_MODEL, id: "many", reasoning: {
-    defaultEffort: "max", efforts: DEFAULT_MODEL.reasoning.efforts.filter(x => x.id !== "high"),
-  } }));
-  await settle();
-  eq(d.host.selects.at(-1)?.reasoningEffort, "low", "按比例沿用时不能把 High 映射到 Off");
-  d.host.store.set(official(DEFAULT_MODEL, "off"));
-  await settle();
-  const beforeLeavingOff = d.host.selects.length;
-  d.host.store.set(official({ ...pair, reasoning: { ...pair.reasoning, defaultEffort: "max" } }));
-  await settle();
-  eq(d.host.selects.length, beforeLeavingOff, "从 Off 切到不支持它的模型时不代选最低档");
-  eq(d.menu.effortValueEl.textContent, "Max", "新模型保留默认 Max");
+  await settle(12);
+  eq(d.menu.effortValueEl.textContent, "Default", "новая модель без Off показывает Default");
+  eq(d.react.findAll("tick").length, 3, "Default + High + Max");
   d.react.unmount();
 }
 
@@ -2239,10 +2276,10 @@ section("Auto 由官方菜单选择，滑条只控制装饰");
   const model = { ...DEFAULT_MODEL, reasoning: { ...DEFAULT_MODEL.reasoning,
     efforts: [auto, ...DEFAULT_MODEL.reasoning.efforts] } };
   const c = await setup({ host: { model } });
-  eq(c.react.findAll("tick").length, 4, "手动轨道只显示四个具体档位");
+  eq(c.react.findAll("tick").length, 5, "手动轨道 содержит Default и четыре конкретных уровня");
   await pressAndSettle(c, 0);
   await releaseAndSettle(c);
-  eq(c.host.selects.at(-1)?.reasoningEffort, "off", "Auto 排在最前时滑到最左仍是 Off");
+  eq(c.menu.effortValueEl.textContent, "Default", "Default находится левее всех уровень, включая Auto");
   const writes = c.host.selects.length;
   await pressOnly(c, 299);
   c.host.store.set(snapshotFor(model, auto.id));
@@ -2269,7 +2306,7 @@ section("Auto 由官方菜单选择，滑条只控制装饰");
   c.react.unmount();
 
   const single = { ...model, reasoning: { defaultEffort: "auto", efforts: [{ id: "auto", name: "Auto" }] } };
-  const a = await setup({ host: { model: single }, menu: { effortLabel: "Auto" } });
+  const a = await setup({ host: { model: single, effort: "auto" }, menu: { effortLabel: "Auto" } });
   await pressAndSettle(a, 61);
   await releaseAndSettle(a);
   const first = a.react.find("knob-motion").style.transform;
@@ -2277,7 +2314,7 @@ section("Auto 由官方菜单选择，滑条只控制装饰");
   await releaseAndSettle(a);
   ok(first !== a.react.find("knob-motion").style.transform, "只有默认 Auto 的模型仍可自由拖动");
   eq(a.host.selects.length, 0, "只有 Auto 的模型零写回");
-  a.host.store.set({ ...snapshotFor(single), groups: [] });
+  a.host.store.set({ ...snapshotFor(single, "auto"), groups: [] });
   await settle();
   track(a.react).fire("onKeyDown", { key: "End" });
   await runFrames(a);
@@ -2347,7 +2384,7 @@ section("56. 自定义档位配色在文字、光晕和彩圈间同步");
   }
   c.internals.writeSettings({ startColor: "#010203", midColor: "#448811", endColor: "#cc3366" });
   await settle();
-  checkAccent("rgb(68,136,17)", "[56] High 对应中段色");
+  checkAccent("rgb(102,115,38)", "[56] High на шкале с Default");
   track(c.react).fire("onPointerDown", {clientX: 300, pointerId: 1, button: 0});
   checkAccent("rgb(204,51,102)", "[56] 显示 Max 时立即对应最高档色");
   await releaseAndSettle(c);
@@ -2430,7 +2467,7 @@ section("57. 每颗星独立完成横穿后再生成");
   eq(stars.slice(1).map(s => s.style.top).join(), initial.slice(1).join(), "[57] 其他星星保持原路线");
   eq(stars[0].style.animationDuration, duration, "[57] 换路线不重置周期");
   eq(stars[0].style.animationDelay, delay, "[57] 换路线不重置相位");
-  eq(visibleStarCount(c.react), 11, "[57] 一颗星换路线不改变 High 的密度");
+  eq(visibleStarCount(c.react), 15, "[57] 一颗星换路线 не меняет плотность частиц High");
   eq(c.react.renderCount, before, "[57] 换路线不触发组件重绘");
   eq(c.host.selects.length, 0, "[57] 粒子生成不提交档位");
   c.react.unmount();
@@ -2471,15 +2508,15 @@ section("58. 自选粒子效果与平滑吸附");
   const timing = far.map(el => [el.style.animationDuration, el.style.animationDelay]);
   c.react.find("stars").fire("onAnimationIteration", { target: c.react.findAll("star")[0], animationName:"ces-star-sweep" });
   eq(plays.meteor, 1, "[58] 流星在横穿边界出现");
-  track(c.react).fire("onPointerDown", {clientX:150,pointerId:1,button:0});
+  track(c.react).fire("onPointerDown", {clientX:218,pointerId:1,button:0});
   await runFrames(c, 90);
-  // x=150 在 300px 轨道正中间，映射到 High（2/3）。
-  eq(c.react.find("knob-motion").style.transform,knobTransform(2/3),"[58] 拖动期间就向显示的档位靠拢");
+  // x=218 в 300px дорожке — это High (3/4).
+  eq(c.react.find("knob-motion").style.transform,knobTransform(3/4),"[58] 拖动期间就向显示的档位靠拢");
   eq(c.host.selects.length,0,"[58] 预览档位不写宿主");
   function relativeSpeed(i, pct) {
     return speeds[i].playbackRate * I.starDurationFor(i) / (parseFloat(far[i].style.animationDuration) * I.speedFor(pct));
   }
-  near(relativeSpeed(0, 2/3), .32, "[59] High 保持舒缓的远景", .02);
+  near(relativeSpeed(0, 3/4), .36375, "[59] High 保持舒缓的远景", .02);
   track(c.react).fire("onPointerMove", {clientX:290,pointerId:1,buttons:1});
   await runFrames(c, 6);
   eq(plays.dust,5,"[58] 跨入最高档只播放一组五颗星尘");
@@ -2687,6 +2724,162 @@ section("63. Русская и английская локализация пл�
   ok(Array.isArray(manifest.files) && manifest.files.includes("locale"), "[63] locale включён в files");
   ok(manifest.exports && manifest.exports["./locale/*.json"] === "./locale/*.json", "[63] locale экспортируется");
   ok(!/[\u4e00-\u9fff]/.test(manifest.description || ""), "[63] описание пакета без китайского");
+}
+
+section("64. Default и память уровней по моделям в сессии");
+{
+  const MODEL_1214 = {
+    id: "deepseek-flash-1214",
+    name: "Deepseek V4.1 Flash 1214",
+    reasoning: {
+      efforts: [
+        { id: "low", name: "Low" },
+        { id: "medium", name: "Medium" },
+        { id: "high", name: "High" },
+        { id: "max", name: "Max" },
+      ],
+    },
+  };
+  const MODEL_1017 = {
+    id: "deepseek-flash-1017",
+    name: "Deepseek V4.1 Flash 1017",
+    reasoning: {
+      defaultEffort: "off",
+      efforts: [
+        { id: "off", name: "Off" },
+        { id: "low", name: "Low" },
+        { id: "medium", name: "Medium" },
+        { id: "high", name: "High" },
+        { id: "max", name: "Max" },
+      ],
+    },
+  };
+  function snap(model, effort, provider = "teamorouter") {
+    const s = snapshotFor(model, effort);
+    s.current.provider = s.groups[0].id = provider;
+    s.groups[0].name = "Teamo Router";
+    return s;
+  }
+
+  const fresh = await setup({
+    host: { model: MODEL_1214, effort: undefined },
+    menu: { effortLabel: "Default" },
+  });
+  eq(fresh.menu.effortValueEl.textContent, "Default", "[64] 1214 без явного уровня показывает Default");
+  eq(fresh.menu.seatEffortEl.textContent, "Default", "[64] кнопка модели тоже показывает Default");
+  eq(fresh.react.find("track").getAttribute("aria-valuetext"), "Default", "[64] read-alert: Default");
+  eq(fresh.react.find("track").getAttribute("aria-valuenow"), "0", "[64] Default — первый пункт дорожки");
+  eq(fresh.react.findAll("tick").length, 5, "[64] Default добавляет один пункт к четырём уровням");
+  eq(fresh.menu.seatEffortEl.getAttribute("data-ces-seat-levels"), "Default\nLow\nMedium\nHigh\nMax",
+    "[64] Default участвует в измерении ширины кнопки");
+  eq(fresh.host.selects.length, 0, "[64] показ Default сам по себе ничего не записывает");
+  fresh.react.unmount();
+
+  // Полный сценарий пользователя: 1214 -> High, новая 1017 -> Default,
+  // назад на 1214 -> High, назад на 1017 -> Default.
+  const s = await setup({ host: { model: MODEL_1214, effort: undefined }, menu: { effortLabel: "Default" } });
+  s.host.store.set(snap(MODEL_1214, undefined));
+  await settle(12);
+  s.host.store.set(snap(MODEL_1214, "high"));
+  await settle(12);
+  eq(s.menu.effortValueEl.textContent, "High", "[64] явный High у 1214 отображается");
+
+  s.host.store.set(snap(MODEL_1017, "off"));
+  await settle(12);
+  eq(s.menu.effortValueEl.textContent, "Default", "[64] впервые выбранная 1017 получает Default, а не Off");
+  const switchedTo1017 = s.host.selects.at(-1);
+  ok(switchedTo1017 && !Object.prototype.hasOwnProperty.call(switchedTo1017, "reasoningEffort"),
+    "[64] переход на 1017 очищает навязанный Off (без reasoningEffort)");
+  eq(s.react.findAll("tick").length, 6, "[64] у 1017 есть Default и Off одновременно");
+
+  s.host.store.set(snap(MODEL_1214, undefined));
+  await settle(12);
+  eq(s.menu.effortValueEl.textContent, "High", "[64] возврат на 1214 восстанавливает High");
+  eq(s.host.selects.at(-1)?.reasoningEffort, "high", "[64] восстановленный High записывается в сессию");
+
+  s.host.store.set(snap(MODEL_1017, "off"));
+  await settle(12);
+  eq(s.menu.effortValueEl.textContent, "Default", "[64] возврат на 1017 снова даёт Default, а не Off");
+
+  s.host.store.set({ ...s.host.store.getSnapshot(), current: { ...s.host.store.getSnapshot().current, reasoningEffort: "low" } });
+  await settle(12);
+  eq(s.menu.effortValueEl.textContent, "Low", "[64] выбор Low у 1017 запоминается");
+
+  s.host.store.set(snap(MODEL_1214, undefined));
+  await settle(12);
+  eq(s.menu.effortValueEl.textContent, "High", "[64] 1214 по-прежнему помнит High");
+  s.host.store.set(snap(MODEL_1017, "off"));
+  await settle(12);
+  eq(s.menu.effortValueEl.textContent, "Low", "[64] 1017 восстанавливает Low, а не Off");
+  eq(s.host.selects.at(-1)?.reasoningEffort, "low", "[64] восстановленный Low записывается в сессию");
+  s.react.unmount();
+
+  const low = await setup({ host: { model: MODEL_1214, effort: "low" }, menu: { effortLabel: "Low" } });
+  await pressAndSettle(low, 0);
+  await releaseAndSettle(low);
+  eq(low.menu.effortValueEl.textContent, "Default", "[64] выбор Default на дорожке показывает Default");
+  eq(low.host.selects.length, 1, "[64] выбор Default отправляет ровно одно обновление");
+  ok(low.host.selects[0] && !Object.prototype.hasOwnProperty.call(low.host.selects[0], "reasoningEffort"),
+    "[64] Default не передаёт reasoningEffort — запрос уходит без явного уровня");
+  eq(low.host.selects[0].provider, "deepseek", "[64] выбор Default сохраняет provider");
+  eq(low.host.selects[0].model, "deepseek-flash-1214", "[64] выбор Default сохраняет model");
+  low.react.unmount();
+
+  const localized = await setup({
+    host: { model: MODEL_1214, locale: "ru", effort: undefined },
+    menu: { effortLabel: "По умолчанию" },
+  });
+  eq(localized.menu.effortValueEl.textContent, "По умолчанию", "[64] в русской локали Default называется «По умолчанию»");
+  eq(localized.react.find("track").getAttribute("aria-valuetext"), "По умолчанию",
+    "[64] русский read-alert для Default");
+  localized.react.unmount();
+
+  const offDefault = await setup({ host: { model: MODEL_1017, effort: undefined }, menu: { effortLabel: "Default" } });
+  eq(offDefault.menu.effortValueEl.textContent, "Default", "[64] даже при defaultEffort=off новый сеанс показывает Default");
+  eq(offDefault.react.findAll("tick").length, 6, "[64] Default и Off доступны одновременно");
+  eq(offDefault.react.find("track").getAttribute("aria-valuetext"), "Default", "[64] Default выбран первым");
+  eq(offDefault.host.selects.length, 0, "[64] показ Default не вызывает запись");
+  offDefault.react.unmount();
+}
+
+section("65. Официальное меню DSH получает Default при любом defaultEffort");
+{
+  const I = (await setup()).internals;
+  const model = {
+    id: "m",
+    name: "Model",
+    reasoning: {
+      defaultEffort: "off",
+      efforts: [{ id: "off", name: "Off" }, { id: "low", name: "Low" }],
+    },
+  };
+  let stored = { value: { default: { provider: "p", model: "m", reasoningEffort: "off" }, groups: [{ id: "p", name: "P", models: [model] }], failures: [] }, status: "ready", error: null };
+  const store = {
+    getSnapshot: () => stored,
+    subscribe: () => () => {},
+    set: (next) => { stored = next; },
+  };
+  let refreshCalls = 0;
+  const catalog = {
+    store,
+    reasoningFor: () => model.reasoning,
+    refresh: () => { refreshCalls += 1; },
+  };
+  I.installHostDefaultPickerPatch({ modelDirectories: { catalog } });
+  const first = store.getSnapshot();
+  eq(first.value.groups[0].models[0].reasoning.defaultEffort, undefined,
+    "[65] официальный каталог отдаёт модель без defaultEffort");
+  eq(first.value.groups[0].models[0].reasoning.efforts.length, 2,
+    "[65] список доступных уровней сохраняется (включая Off)");
+  eq(first.value.default.reasoningEffort, "off",
+    "[65] сохранённый выбор в сессии не переписывается");
+  eq(store.getSnapshot(), first, "[65] одинаковый снимок каталога сохраняет идентичность");
+  eq(catalog.reasoningFor({ provider: "p", model: "m" }).defaultEffort, undefined,
+    "[65] reasoningFor для выбора уровня тоже без defaultEffort");
+  eq(model.reasoning.defaultEffort, "off", "[65] исходный объект модели не мутируется");
+  eq(refreshCalls, 1, "[65] уже загруженный каталог обновляется");
+  I.installHostDefaultPickerPatch({ modelDirectories: { catalog } });
+  eq(refreshCalls, 1, "[65] повторная установка патча идемпотентна");
 }
 
 console.log(`\n${failed === 0 ? "全部通过 ✅" : "有失败 ❌"} （${passed} 项通过，${failed} 项失败）`);
