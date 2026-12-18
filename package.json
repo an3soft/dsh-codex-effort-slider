@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-effort-slider",
-  "version": "2.0.6",
+  "version": "2.1.0",
   "icon": "./icon.png",
   "description": "A Codex-style reasoning-effort slider for DeepSeek Harness, with DeepSeek peak-rate and GPT context-size status dots.",
   "license": "MIT",
