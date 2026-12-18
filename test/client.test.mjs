@@ -189,7 +189,7 @@ async function enableWheel(c, prefs = {wheelTrack:true}) {
   c.document.addEventListener("contextmenu", e => { if (e.target.closest(".ces-inline")) oldOpened = true; });
   c.document.dispatch("contextmenu", {target:t(), stopPropagation() {}});
   const panel = c.document.querySelector(".ces-set");
-  ok(!oldOpened && panel?.innerHTML.includes("更多档位切换方式"), "新版右键不再命中旧版监听器");
+  ok(!oldOpened && panel?.innerHTML.includes("More level switching options"), "新版右键不再命中旧版监听器");
   ok(c.internals.dumpTrace().includes("knob-motion"), "诊断包含位移层几何");
   await enableWheel(c);
   ok(!wheel(c.menu.seat, -100), "菜单展开时模型按钮不截滚轮");
@@ -882,7 +882,7 @@ section("10b. 系统「减少动态效果」下是放缓，不是冻住");
   ok(typeof star.style.animationDelay === "string" && star.style.animationDelay.startsWith("-"), "[10b] 负相位也是内联的");
   ok(normal.internals.CSS.indexOf("animation-duration:var(") < 0 && normal.internals.CSS.indexOf("animation-delay:var(") < 0, "[10b] 样式表里不再用变量传动画计时（那正是相位失效的原因）");
   eq(normal.react.find("root").getAttribute("data-motion"), "full", "[10b] 正常模式标记 full");
-  ok(String(normal.react.find("track").getAttribute("title")).indexOf("减少动态效果") < 0, "[10b] 正常模式 title 不提系统设置");
+  ok(String(normal.react.find("track").getAttribute("title")).indexOf("reduced motion") < 0, "[10b] title не упоминает системную настройку");
 
   // ⚠️ 默认已改为「完整动画」（用户要求）：系统即使开着「减少动态效果」，默认也走完整动画。
   //    「快速动画」是**用户可选**的弱化档（其参数组在 19 节覆盖）。
@@ -1057,10 +1057,10 @@ section("15. 收起态模型席按钮上的档位（点开之前就看得见）"
 
   // 认文字：给错的名字就不动（fail-open，绝不误伤别的文字）
   const other = await setup();
-  ok(internals.findSeatEffort(other.document, other.menu.composer, "Max") === null, "[15] 名字对不上就返回 null（不猜、不乱改）");
+  eq(internals.findSeatEffort(other.document, other.menu.composer, "Max"), other.menu.seatEffortEl, "[15] класс triggerEffort остаётся якорем и при другой локали");
   ok(internals.findSeatEffort(other.document, other.menu.composer, "") === null, "[15] 名字为空也不动");
   ok(internals.findSeatEffort(null, other.menu.composer, "High") === null, "[15] 传 null 不抛错");
-  eq(internals.findSeatEffort(other.document, other.menu.composer, "DeepSeek-V41-Flash"), other.menu.seatLabelEl, "[15] 按文字精确命中（模型名也认得出来，但我们只用档位名）");
+  eq(internals.findSeatEffort(other.document, other.menu.composer, "DeepSeek-V41-Flash"), other.menu.seatEffortEl, "[15] даже по имени модели возвращается только span уровня, не подпись");
 }
 
 section("16. Off 档保持官方灰 + 刻度点更小更淡");
@@ -1395,15 +1395,15 @@ section("19. 两种动画模式：简洁 / 完整，且都不受系统「减少�
   const ctx = await setup();
   const I = ctx.internals;
 
-  eq(I.SETTINGS_SCHEMA.filter(it => !it.appearance).map(it => it.key).join(","), "motion,carryEffort,showOff,wheelTrack", "[19] 手感与功能独立于外观");
+  eq(I.SETTINGS_SCHEMA.filter(it => !it.appearance).map(it => it.key).join(","), "motion,carryEffort,showOff,wheelTrack,peakDot,contextDot", "[19] 手感、功能 и точки не входят во внешний вид");
   eq(I.normalizeSettings({ v: 3, motion: "quick" }).showOff, false, "[19] 旧设置默认跟随官方隐藏 Off");
   eq(I.readSettings().carryEffort, true, "[35] 切换模型默认沿用档位");
   eq(I.SETTINGS_SCHEMA.filter(it => it.appearance).map(it => it.key).join(","), "reachedTicks,composerBar,startColor,midColor,endColor,particleShape,particleGlyph,effectMeteor,effectDepth,effectTwinkle,effectBurst", "[19] 可单独重置的外观项");
   eq(I.readSettings().motion, "full", "[19] 动画默认 = 完整动画");
   ok(I.SETTINGS_SCHEMA.every((it) => it.default !== undefined), "[19] 每项都显式声明 default");
-  eq(I.SETTINGS_SCHEMA[0].options.map((o) => o.label).join("/"), "快速/平滑/简洁/完整", "[19] 四种手感");
-  eq(I.SETTINGS_SCHEMA[0].options.map(o => o.category).join("/"), "档位/档位/连续/连续", "[19] 四种手感分为两类");
-  eq(I.SETTINGS_SCHEMA[0].label, "手感", "[19] 手感分组标题");
+  eq(I.SETTINGS_SCHEMA[0].options.map((o) => o.label).join("/"), "Fast/Smooth/Concise/Full", "[19] четыре режима анимации (en)");
+  eq(I.SETTINGS_SCHEMA[0].options.map(o => o.category).join("/"), "Snap/Snap/Continuous/Continuous", "[19] режимы разделены на две группы (en)");
+  eq(I.SETTINGS_SCHEMA[0].label, "Feel", "[19] заголовок группы анимации (en)");
 
   // ② 两种模式的参数组
   ok(I.motionParamsForMode() === I.MOTION, "[19] 完整动画 → MOTION（他的方案）");
@@ -2303,7 +2303,7 @@ section("55. 自定义外观和首次使用提示");
   const c = await setup();
   const I = c.internals;
   const hint = () => c.document.querySelector('[data-ces-part="settings-hint"]');
-  ok(hint()?.textContent.includes("右键"), "[55] 第一次显示滑条时能发现设置入口");
+  ok(hint()?.textContent.includes("Right-click"), "[55] подсказка о правом клике (en)");
   const before = c.react.renderCount;
   c.document.dispatch("pointerdown", {});
   eq(hint(), null, "[55] 开始操作时收起提示");
@@ -2540,6 +2540,153 @@ section("60. 拖动位置和星点更新频率独立");
   eq(c.host.selects.length, 1, "[60] 松手只提交一次");
   eq(c.host.selects[0].reasoningEffort, "max", "[60] 松手提交显示的 Max");
   c.react.unmount();
+}
+
+
+section("61. Точка пикового тарифа DeepSeek");
+{
+  const c = await setup();
+  const I = c.internals;
+  const date = (ms) => new Date(ms);
+  // Пятница 18.12.2026, 10:00 по Пекину (02:00 UTC) — пик.
+  const peakAt = Date.UTC(2026, 11, 18, 2, 0, 0);
+  const offAt = Date.UTC(2026, 11, 18, 12, 0, 0);
+  eq(date(peakAt).getUTCDay(), 5, "тестовая дата — пятница");
+  eq(I.isDeepseekPeak(peakAt), true, "[61] будний день 10:00 по Пекину — пик");
+  eq(I.isDeepseekPeak(offAt), false, "[61] 20:00 по Пекину — не пик");
+  eq(I.isDeepseekPeak(Date.UTC(2026, 11, 19, 2, 0, 0)), false, "[61] суббота — не пик");
+  eq(I.isDeepseekPeak(Date.UTC(2026, 9, 1, 2, 0, 0)), false, "[61] праздник Китая — не пик");
+  eq(I.isDeepseekModel("deepseek-v41-flash", "DeepSeek-V41-Flash"), true, "[61] DeepSeek по id/имени");
+  eq(I.isDeepseekModel("other", "my-deepseek-model"), true, "[61] DeepSeek по имени");
+  eq(I.isDeepseekModel("gpt-6.1", "GPT 6.1"), false, "[61] GPT — не DeepSeek");
+  eq(I.isGptModel("gpt-6.1", "GPT 6.1"), true, "[61] GPT по id/имени");
+  eq(I.isGptModel("deepseek-v41-flash", "DeepSeek-V41-Flash"), false, "[61] DeepSeek — не GPT");
+
+  I.setPeakClock(() => peakAt);
+  I.writeSettings({});
+  await settle();
+  eq(c.menu.seatEffortEl.getAttribute("data-ces-peak"), "peak", "[61] в пик у DeepSeek красная точка");
+  eq(c.menu.seatEffortEl.getAttribute("data-ces-context"), null, "[61] у DeepSeek нет второй точки");
+  eq(c.menu.seat.children[0].getAttribute("data-ces-peak-icon") ?? null, null, "[61] у кнопки без значка нет признака на значке");
+
+  I.setPeakClock(() => offAt);
+  I.writeSettings({});
+  await settle();
+  eq(c.menu.seatEffortEl.getAttribute("data-ces-peak"), "off", "[61] вне пика у DeepSeek зелёная точка");
+
+  const icon = c.document.createElement("svg");
+  c.menu.seat.children.unshift(icon);
+  icon.parentNode = c.menu.seat;
+  c.bundle.flushObservers();
+  await runFrames(c, 2);
+  eq(icon.getAttribute("data-ces-peak-icon"), "off", "[61] в узком окне признак переносится на значок модели");
+  eq(icon.getAttribute("data-ces-context-icon"), null, "[61] контекстная точка значку DeepSeek не ставится");
+  c.menu.seat.removeChild(icon);
+
+  I.writeSettings({peakDot:false});
+  await settle();
+  eq(c.menu.seatEffortEl.getAttribute("data-ces-peak"), null, "[61] выключение настройки убирает точку");
+  I.writeSettings({peakDot:true});
+  await settle();
+  eq(c.menu.seatEffortEl.getAttribute("data-ces-peak"), "off", "[61] включение настройки возвращает точку");
+  I.setPeakClock(null);
+  c.react.unmount();
+}
+
+section("62. Точка размера контекста GPT");
+{
+  const gpt = structuredClone(DEFAULT_MODEL);
+  gpt.id = "gpt-6.1";
+  gpt.name = "GPT 6.1";
+  const make = async (pressure) => {
+    const c = await setup({
+      host: { model: gpt, effort: "high" },
+      menu: { modelLabel: "GPT 6.1", effortLabel: "High" },
+      props: { useProjection: (name) => name === "contextPressure" ? pressure : undefined },
+    });
+    return c;
+  };
+  const c0 = await make(undefined);
+  eq(c0.menu.seatEffortEl.getAttribute("data-ces-context"), "ok", "[62] без данных — зелёная точка");
+  eq(c0.menu.seatEffortEl.getAttribute("data-ces-peak"), null, "[62] у GPT нет пиковой точки");
+  c0.react.unmount();
+  const c1 = await make({ projectedTokens: 262144 });
+  eq(c1.menu.seatEffortEl.getAttribute("data-ces-context"), "ok", "[62] ≤256K — зелёная");
+  c1.react.unmount();
+  const c2 = await make({ projectedTokens: 270000 });
+  eq(c2.menu.seatEffortEl.getAttribute("data-ces-context"), "warn", "[62] 256K–272K — жёлтая");
+  c2.react.unmount();
+  const c3 = await make({ projectedTokens: 272001 });
+  eq(c3.menu.seatEffortEl.getAttribute("data-ces-context"), "over", "[62] >272K — красная");
+  c3.react.unmount();
+  const c4 = await make({ pressureTokens: 300000 });
+  eq(c4.menu.seatEffortEl.getAttribute("data-ces-context"), "over", "[62] pressureTokens используется как запасной источник");
+  c4.internals.writeSettings({ contextDot: false });
+  await settle();
+  eq(c4.menu.seatEffortEl.getAttribute("data-ces-context"), null, "[62] выключение настройки убирает точку контекста");
+  c4.react.unmount();
+  const I = c4.internals;
+  eq(I.contextToneFor(undefined), "ok", "[62] неизвестно → ok");
+  eq(I.contextToneFor(262144), "ok", "[62] граница ok");
+  eq(I.contextToneFor(262145), "warn", "[62] граница warn");
+  eq(I.contextToneFor(272000), "warn", "[62] 272000 ещё warn");
+  eq(I.contextToneFor(272001), "over", "[62] выше 272K — over");
+  eq(I.contextTokensOf({ projectedTokens: 1, pressureTokens: 2 }), 1, "[62] projectedTokens приоритетнее");
+  eq(I.contextTokensOf({ pressureTokens: 2 }), 2, "[62] иначе pressureTokens");
+  eq(I.contextTokensOf(null), undefined, "[62] null → undefined");
+}
+
+section("63. Русская и английская локализация плагина");
+{
+  const I = await setup({ host: { locale: "ru" } });
+  eq(I.internals.pluginLocale(), "ru", "[63] русская локаль DSH включает русский язык плагина");
+  eq(I.internals.tr("slider.aria"), "Уровень рассуждений", "[63] русская подпись слайдера");
+  ok(String(I.react.find("track").getAttribute("title")).startsWith("Уровень рассуждений: "), "[63] русский title");
+  I.internals.openSettingsPanel(null);
+  let panel = I.document.querySelector(".ces-set");
+  ok(panel.innerHTML.includes("Настройки слайдера"), "[63] русский заголовок панели");
+  ok(panel.innerHTML.includes("Другие способы переключения уровней"), "[63] русский блок дополнительных способов");
+  ok(panel.innerHTML.includes("Сбросить настройки"), "[63] русская кнопка сброса");
+  ok(!/[\u4e00-\u9fff]/.test(panel.innerHTML), "[63] в русской панели нет китайского текста");
+  I.internals.closeSettingsPanel();
+
+  I.host.setLocale("en");
+  await settle();
+  eq(I.internals.pluginLocale(), "en", "[63] переключение на английский применяется на лету");
+  ok(String(I.react.find("track").getAttribute("title")).startsWith("Reasoning effort: "), "[63] английский title после переключения");
+  I.internals.openSettingsPanel(null);
+  panel = I.document.querySelector(".ces-set");
+  ok(panel.innerHTML.includes("Slider settings"), "[63] английский заголовок панели");
+  ok(panel.innerHTML.includes("More level switching options"), "[63] английский блок дополнительных способов");
+  I.host.setLocale("ru");
+  await settle();
+  panel = I.document.querySelector(".ces-set");
+  ok(panel && panel.style.display === "flex" && panel.innerHTML.includes("Настройки слайдера"),
+    "[63] открытая панель перестраивается при смене языка и остаётся открытой");
+  I.host.setLocale("en");
+  await settle();
+  I.internals.closeSettingsPanel();
+
+  eq(I.internals.normalizePluginLocale("ru-RU"), "ru", "[63] ru-RU → русский");
+  eq(I.internals.normalizePluginLocale("en-US"), "en", "[63] en-US → английский");
+  eq(I.internals.normalizePluginLocale("zh"), "en", "[63] китайский → английский");
+  eq(I.internals.normalizePluginLocale("de"), "en", "[63] прочие языки → английский");
+  I.internals.writeSettings({ peakDot: false });
+  await settle();
+  ok(I.document.querySelector('[data-ces-peak]') === null, "[63] после смены языка настройки продолжают работать");
+  I.react.unmount();
+
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  ok(existsSync(root + "/locale/ru.json"), "[63] файл locale/ru.json существует");
+  ok(!existsSync(root + "/locale/zh.json"), "[63] китайская локаль удалена");
+  const en = JSON.parse(readFileSync(root + "/locale/en.json", "utf8"));
+  const ru = JSON.parse(readFileSync(root + "/locale/ru.json", "utf8"));
+  ok(en.meta && ru.meta && en.meta.title && ru.meta.title, "[63] метаданные en/ru заполнены");
+  ok(!/[\u4e00-\u9fff]/.test(JSON.stringify(en) + JSON.stringify(ru)), "[63] в локалях нет китайского");
+  const manifest = JSON.parse(readFileSync(root + "/package.json", "utf8"));
+  ok(Array.isArray(manifest.files) && manifest.files.includes("locale"), "[63] locale включён в files");
+  ok(manifest.exports && manifest.exports["./locale/*.json"] === "./locale/*.json", "[63] locale экспортируется");
+  ok(!/[\u4e00-\u9fff]/.test(manifest.description || ""), "[63] описание пакета без китайского");
 }
 
 console.log(`\n${failed === 0 ? "全部通过 ✅" : "有失败 ❌"} （${passed} 项通过，${failed} 项失败）`);

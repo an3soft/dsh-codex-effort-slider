@@ -24,14 +24,18 @@ import { readFileSync } from "node:fs";
 function matches(node, selector) {
   if (typeof selector !== "string" || selector.length === 0) return false;
   if (selector.startsWith(".")) return (node.className || "").split(/\s+/).includes(selector.slice(1));
-  const parsed = /^([a-zA-Z0-9-]*)((?:\s*\[[a-zA-Z0-9-]+="[^"]*"\])*)$/.exec(selector.trim());
+  const parsed = /^([a-zA-Z0-9-]*)((?:\s*\[[a-zA-Z0-9-]+[*^$]?="[^"]*"\])*)$/.exec(selector.trim());
   if (!parsed) return false;
   const [, tag, attrPart] = parsed;
   if (tag && node.tagName !== tag.toUpperCase()) return false;
-  const attrs = attrPart.match(/\[([a-zA-Z0-9-]+)="([^"]*)"\]/g) ?? [];
+  const attrs = attrPart.match(/\[([a-zA-Z0-9-]+)([*^$]?=)"([^"]*)"\]/g) ?? [];
   for (const attr of attrs) {
-    const [, name, value] = /\[([a-zA-Z0-9-]+)="([^"]*)"\]/.exec(attr);
-    if (node.getAttribute(name) !== value) return false;
+    const [, name, op, value] = /\[([a-zA-Z0-9-]+)([*^$]?=)"([^"]*)"\]/.exec(attr);
+    const current = node.getAttribute(name);
+    if (op === "*=") { if (typeof current !== "string" || !current.includes(value)) return false; }
+    else if (op === "^=") { if (typeof current !== "string" || !current.startsWith(value)) return false; }
+    else if (op === "$=") { if (typeof current !== "string" || !current.endsWith(value)) return false; }
+    else if (current !== value) return false;
   }
   return true;
 }
@@ -47,6 +51,16 @@ class FakeNode {
     this.handlers = {};
     this.listeners = new Map();
     this.rect = { left: 0, top: 0, right: 200, bottom: 28, width: 200, height: 28 };
+  }
+
+  /** Класс хранится в том же атрибуте class, как в настоящем DOM (нужно для [class*="..."]). */
+  get className() {
+    return this.getAttribute("class") || "";
+  }
+
+  set className(value) {
+    if (value === undefined || value === null) this.removeAttribute("class");
+    else this.setAttribute("class", String(value));
   }
 
   /** 插件在向上找 composer 时会判 nodeType === 1，所以文本节点要给 3。 */
@@ -643,7 +657,24 @@ export function createFakeHost(options = {}) {
 
   const registered = [];
   const subscriptions = [];
+  const effects = [];
+  let activeLocale = options.locale ?? "en";
+  const localeListeners = new Set();
+  const localeService = {
+    getLocale: () => ({ active: activeLocale, locales: [], revision: 0 }),
+    getSnapshot: () => ({ active: activeLocale, locales: [], revision: 0 }),
+    subscribe: (listener) => {
+      localeListeners.add(listener);
+      return () => localeListeners.delete(listener);
+    },
+  };
   const ctx = {
+    locale: localeService,
+    effect: (fn) => {
+      const cleanup = fn();
+      effects.push(cleanup);
+      return cleanup;
+    },
     /** 监视宿主事件订阅：本插件应当**一次都不订阅**（这是"不注入消息"的结构性证据）。 */
     on: (name, ...rest) => {
       subscriptions.push({ name, rest });
@@ -677,6 +708,13 @@ export function createFakeHost(options = {}) {
     loads,
     registered,
     subscriptions,
+    effects,
+    locale: localeService,
+    getLocale: () => activeLocale,
+    setLocale(next) {
+      activeLocale = next;
+      for (const listener of [...localeListeners]) listener();
+    },
     get directoryForCalls() { return directoryForCalls; },
   };
 }

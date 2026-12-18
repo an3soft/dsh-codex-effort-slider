@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Reasoning Effort Slider",
-    "description": "A Codex-style reasoning-effort slider for DeepSeek Harness"
+    "description": "A Codex-style reasoning-effort slider for DeepSeek Harness, with DeepSeek peak-rate and GPT context-size status dots."
   }
 }

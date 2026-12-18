@@ -2,7 +2,7 @@
   "name": "dsh-codex-effort-slider",
   "version": "2.0.6",
   "icon": "./icon.png",
-  "description": "Codex 风格的推理等级滑条：把 DSH 输入框工具行的推理等级档位换成一条可拖动的连续滑条 / A Codex-style reasoning-effort slider for DeepSeek Harness",
+  "description": "A Codex-style reasoning-effort slider for DeepSeek Harness, with DeepSeek peak-rate and GPT context-size status dots.",
   "license": "MIT",
   "author": "Microqian2th",
   "repository": {
@@ -26,6 +26,7 @@
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
   "files": [
@@ -39,7 +40,9 @@
     "LICENSE",
     "test",
     "preview",
-    "README.md", "CONTRIBUTORS.md"
+    "README.md",
+    "CONTRIBUTORS.md",
+    "locale"
   ],
   "scripts": {
     "test": "node test/client.test.mjs",
