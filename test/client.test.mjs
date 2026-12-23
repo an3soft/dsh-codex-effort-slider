@@ -2882,6 +2882,72 @@ section("65. Официальное меню DSH получает Default при
   eq(refreshCalls, 1, "[65] повторная установка патча идемпотентна");
 }
 
+section("66. Точка пикового тарифа GLM");
+{
+  const c = await setup();
+  const I = c.internals;
+  // Пятница 18.12.2026: 10:00 и 15:00 по Пекину (02:00 и 07:00 UTC).
+  const glmOffAt = Date.UTC(2026, 11, 18, 2, 0, 0);
+  const glmPeakAt = Date.UTC(2026, 11, 18, 7, 0, 0);
+  const glmPeakStart = Date.UTC(2026, 11, 18, 6, 0, 0);
+  const glmPeakEnd = Date.UTC(2026, 11, 18, 10, 0, 0);
+  eq(new Date(glmPeakAt).getUTCDay(), 5, "тестовая дата — пятница");
+  eq(I.isGlmModel("glm-5.4", "GLM-5.4"), true, "[66] GLM по id/имени");
+  eq(I.isGlmModel("other", "my-glm-model"), true, "[66] GLM по имени");
+  eq(I.isGlmModel("deepseek-v41-flash", "DeepSeek-V41-Flash"), false, "[66] DeepSeek — не GLM");
+  eq(I.isGlmModel("gpt-6.1", "GPT 6.1"), false, "[66] GPT — не GLM");
+  eq(I.peakKindForModel("deepseek-v41-flash", "DeepSeek-V41-Flash"), "deepseek", "[66] вид тарифа DeepSeek");
+  eq(I.peakKindForModel("glm-5.4", "GLM-5.4"), "glm", "[66] вид тарифа GLM");
+  eq(I.peakKindForModel("gpt-6.1", "GPT 6.1"), null, "[66] у GPT пикового тарифа нет");
+
+  eq(I.isGlmPeak(glmPeakAt), true, "[66] будний день 15:00 по Пекину — пик GLM");
+  eq(I.isGlmPeak(glmOffAt), false, "[66] будний день 10:00 по Пекину — не пик GLM");
+  eq(I.isDeepseekPeak(glmOffAt), true, "[66] в это же время у DeepSeek пик");
+  eq(I.isDeepseekPeak(Date.UTC(2026, 9, 1, 7, 0, 0)), false,
+    "[66] в праздник Китая у DeepSeek не пик, хотя у GLM пик");
+  eq(I.isGlmPeak(Date.UTC(2026, 11, 19, 7, 0, 0)), false, "[66] суббота — не пик GLM");
+  eq(I.isGlmPeak(Date.UTC(2026, 9, 1, 7, 0, 0)), true,
+    "[66] праздник Китая не исключает пик GLM: правила GLM учитывают только будние дни");
+  eq(I.isGlmPeak(glmPeakStart), true, "[66] 14:00 по Пекину — начало пика GLM");
+  eq(I.isGlmPeak(glmPeakStart - 60000), false, "[66] 13:59 по Пекину — ещё не пик GLM");
+  eq(I.isGlmPeak(glmPeakEnd), false, "[66] 18:00 по Пекину — уже не пик GLM");
+  eq(I.isGlmPeak(glmPeakEnd - 60000), true, "[66] 17:59 по Пекину — ещё пик GLM");
+  eq(I.nextGlmPeakChange(glmOffAt), glmPeakStart, "[66] следующая смена пика GLM — 14:00");
+  eq(I.nextGlmPeakChange(glmPeakAt), glmPeakEnd, "[66] следующая смена пика GLM — 18:00");
+  eq(I.peakInfoForKind("glm", glmPeakAt).peak, true, "[66] peakInfoForKind для GLM в пик");
+  eq(I.peakInfoForKind("glm", glmOffAt).peak, false, "[66] peakInfoForKind для GLM вне пика");
+  eq(I.peakInfoForKind(null, glmPeakAt), null, "[66] неизвестный вид тарифа — без данных");
+  c.react.unmount();
+
+  const glm = structuredClone(DEFAULT_MODEL);
+  glm.id = "glm-5.4";
+  glm.name = "GLM-5.4";
+  const g = await setup({
+    host: { model: glm, effort: "high" },
+    menu: { modelLabel: "GLM-5.4", effortLabel: "High" },
+  });
+  const GI = g.internals;
+  GI.setPeakClock(() => glmPeakAt);
+  GI.writeSettings({});
+  await settle();
+  eq(g.menu.seatEffortEl.getAttribute("data-ces-peak"), "peak", "[66] в пик у GLM красная точка");
+  eq(g.menu.seatEffortEl.getAttribute("data-ces-context"), null, "[66] у GLM нет второй точки");
+
+  GI.setPeakClock(() => glmOffAt);
+  GI.writeSettings({});
+  await settle();
+  eq(g.menu.seatEffortEl.getAttribute("data-ces-peak"), "off", "[66] вне пика у GLM зелёная точка");
+
+  GI.writeSettings({ peakDot: false });
+  await settle();
+  eq(g.menu.seatEffortEl.getAttribute("data-ces-peak"), null, "[66] выключение настройки убирает точку GLM");
+  GI.writeSettings({ peakDot: true });
+  await settle();
+  eq(g.menu.seatEffortEl.getAttribute("data-ces-peak"), "off", "[66] включение настройки возвращает точку GLM");
+  GI.setPeakClock(null);
+  g.react.unmount();
+}
+
 console.log(`\n${failed === 0 ? "全部通过 ✅" : "有失败 ❌"} （${passed} 项通过，${failed} 项失败）`);
 if (failed > 0) {
   console.log("失败项：");
